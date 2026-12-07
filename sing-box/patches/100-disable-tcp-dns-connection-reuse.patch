@@ -1,0 +1,49 @@
+From 22583398925a6ed6b97b658a902e023030bf61f8 Mon Sep 17 00:00:00 2001
+From: Keiron9 <278187267+Keiron9@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 20:11:53 +0800
+Subject: [PATCH] dns: Disable connection reuse for plain TCP queries
+
+Use a fresh connection for each plain TCP DNS query and skip the upstream reuse probe. Keep the existing reuse policy for other transports.
+---
+ dns/transport/multiplexer.go | 5 +++++
+ dns/transport/tcp.go         | 4 +---
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/dns/transport/multiplexer.go b/dns/transport/multiplexer.go
+index 5eebe09e4..91a672a0d 100644
+--- a/dns/transport/multiplexer.go
++++ b/dns/transport/multiplexer.go
+@@ -42,6 +42,7 @@ type queryMultiplexerOptions struct {
+ 	write          func(conn net.Conn, message *mDNS.Msg, queryId uint16) error
+ 	readNext       func(conn net.Conn) (*mDNS.Msg, error)
+ 	retryReadError bool
++	disableReuse   bool
+ 	probeReuse     bool
+ 	tcpKeepalive   bool
+ }
+@@ -205,6 +206,10 @@ func (m *queryMultiplexer) ExchangeAsync(ctx context.Context, message *mDNS.Msg,
+ }
+ 
+ func (m *queryMultiplexer) dispatch(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error), retryReadError bool) {
++	if m.options.disableReuse {
++		go m.exchangeSingle(ctx, message, callback)
++		return
++	}
+ 	if m.options.probeReuse && m.reuseState.Load() != reuseStateSupported {
+ 		m.maybeStartProbe(ctx, message)
+ 		go m.exchangeSingle(ctx, message, callback)
+diff --git a/dns/transport/tcp.go b/dns/transport/tcp.go
+index ac6afe102..c300e9e9a 100644
+--- a/dns/transport/tcp.go
++++ b/dns/transport/tcp.go
+@@ -67,9 +67,7 @@ func NewTCPRaw(adapter dns.TransportAdapter, dialer N.Dialer, serverAddr M.Socks
+ 			}
+ 			return conn, nil
+ 		},
+-		retryReadError: true,
+-		probeReuse:     true,
+-		tcpKeepalive:   true,
++		disableReuse: true,
+ 	})
+ 	return t
+ }
